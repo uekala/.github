@@ -1,0 +1,202 @@
+name: APK-Release (gemeinsam)
+
+# Wiederverwendbarer Workflow für alle eigenen Android-Apps von uekala.
+# Er veröffentlicht ein GitHub-Release nach dem gemeinsamen Release-Schema:
+#
+#   Tag      mobile-vX.Y.Z  (Android-App)   bzw. vX.Y.Z (Dienst/Image, hier nur zur Prüfung erlaubt)
+#   APK      <app>-<version>.apk  (+ <app>-<version>.apk.sha256)
+#   Ablauf   Release erst als Entwurf anlegen, APK anhängen, Anhang prüfen, dann veröffentlichen.
+#            So sieht Obtainium (oder ein eingebauter Updater) nie ein Release ohne APK.
+#
+# Der aufrufende Workflow baut und signiert die APK selbst und legt sie als Artefakt ab.
+# Dieser Workflow sieht keine Signatur-Secrets; er braucht nur `contents: write`.
+#
+# Aufruf (Beispiel):
+#
+#   publish:
+#     needs: android-release
+#     permissions:
+#       contents: write
+#     uses: uekala/.github/.github/workflows/apk-release.yml@main
+#     with:
+#       app: kassensturz
+#       title: Kassensturz Mobile
+#       tag: ${{ github.ref_name }}
+#       artifact: kassensturz-android-release
+#       apk: app-release.apk
+#       notes-command: python3 tools/changelog_section.py mobile/app/CHANGELOG.md "$VERSION"
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: "Kurzname der App, klein geschrieben (Dateiname <app>-<version>.apk)"
+        type: string
+        required: true
+      title:
+        description: "Release-Titel ohne Version, z. B. 'Kassensturz Mobile'"
+        type: string
+        required: true
+      tag:
+        description: "Release-Tag, z. B. mobile-v1.2.3"
+        type: string
+        required: true
+      artifact:
+        description: "Name des Artefakts mit der signierten APK"
+        type: string
+        required: true
+      apk:
+        description: "Pfad der Haupt-APK im Artefakt; wird zu <app>-<version>.apk umbenannt"
+        type: string
+        required: true
+      extra-files:
+        description: "Weitere Dateien aus dem Artefakt (eine pro Zeile), unverändert angehängt"
+        type: string
+        default: ""
+      notes-command:
+        description: "Befehl im Repo, der die Release-Notizen ausgibt; $VERSION und $TAG sind gesetzt"
+        type: string
+        default: ""
+      target:
+        description: "Commit für einen neuen Tag (nur wenn der Tag noch nicht existiert)"
+        type: string
+        default: ""
+      latest:
+        description: "Release als 'Latest' markieren"
+        type: boolean
+        default: true
+    outputs:
+      apk-name:
+        description: "Name der angehängten APK"
+        value: ${{ jobs.publish.outputs.apk-name }}
+      release-url:
+        description: "Adresse des Releases"
+        value: ${{ jobs.publish.outputs.release-url }}
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Release mit APK veröffentlichen
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      apk-name: ${{ steps.files.outputs.apk-name }}
+      release-url: ${{ steps.publish.outputs.url }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      APP: ${{ inputs.app }}
+      TAG: ${{ inputs.tag }}
+      TITLE: ${{ inputs.title }}
+    steps:
+      - name: Tag und App-Namen prüfen
+        id: version
+        run: |
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^(mobile-)?v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Tag '$TAG' passt nicht zum Schema mobile-vX.Y.Z bzw. vX.Y.Z."
+            exit 1
+          fi
+          if ! [[ "$APP" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+            echo "::error::App-Name '$APP' muss klein geschrieben sein (a-z, 0-9, -)."
+            exit 1
+          fi
+          echo "version=${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
+
+      - name: Repository auschecken (für die Release-Notizen)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Signierte APK holen
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: .release-dist
+
+      - name: Dateien benennen und prüfen
+        id: files
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SRC: ${{ inputs.apk }}
+          EXTRA: ${{ inputs.extra-files }}
+        run: |
+          set -euo pipefail
+          mkdir -p .release-out
+          APK_NAME="$APP-$VERSION.apk"
+          if [ ! -s ".release-dist/$SRC" ]; then
+            echo "::error::APK '$SRC' fehlt im Artefakt '${{ inputs.artifact }}' oder ist leer."
+            ls -la .release-dist
+            exit 1
+          fi
+          cp ".release-dist/$SRC" ".release-out/$APK_NAME"
+          (cd .release-out && sha256sum "$APK_NAME" > "$APK_NAME.sha256")
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            if [ ! -s ".release-dist/$f" ]; then
+              echo "::error::Zusatzdatei '$f' fehlt im Artefakt."
+              exit 1
+            fi
+            cp ".release-dist/$f" .release-out/
+          done <<< "$EXTRA"
+          ls -la .release-out
+          echo "apk-name=$APK_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Release-Notizen
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          NOTES_COMMAND: ${{ inputs.notes-command }}
+        run: |
+          set -euo pipefail
+          if [ -n "$NOTES_COMMAND" ]; then
+            bash -c "$NOTES_COMMAND" > .release-notes.md
+          else
+            echo "$TITLE $VERSION" > .release-notes.md
+          fi
+
+      - name: Release als Entwurf anlegen oder ergänzen
+        id: draft
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --json isDraft > /dev/null 2>&1; then
+            # Schon vorhanden (z. B. im Browser angelegt): Dateien ersetzen, Titel und Text setzen.
+            gh release upload "$TAG" .release-out/* --clobber
+            gh release edit "$TAG" --title "$TITLE $VERSION" --notes-file .release-notes.md
+          else
+            ARGS=(--draft --title "$TITLE $VERSION" --notes-file .release-notes.md)
+            if [ -n "$TARGET" ]; then ARGS+=(--target "$TARGET"); fi
+            gh release create "$TAG" .release-out/* "${ARGS[@]}"
+          fi
+
+      - name: Anhang prüfen
+        env:
+          APK_NAME: ${{ steps.files.outputs.apk-name }}
+        run: |
+          set -euo pipefail
+          SIZE="$(gh release view "$TAG" --json assets --jq ".assets[] | select(.name == \"$APK_NAME\") | .size")"
+          if [ -z "$SIZE" ] || [ "$SIZE" -le 0 ]; then
+            echo "::error::$APK_NAME hängt nicht am Release $TAG. Release bleibt Entwurf."
+            exit 1
+          fi
+          echo "$APK_NAME am Release: $SIZE Bytes"
+
+      - name: Veröffentlichen
+        id: publish
+        env:
+          LATEST: ${{ inputs.latest }}
+          APK_NAME: ${{ steps.files.outputs.apk-name }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --draft=false --latest="$LATEST"
+          URL="$(gh release view "$TAG" --json url --jq .url)"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          {
+            echo "### $TITLE ${TAG##*v} veröffentlicht"
+            echo
+            echo "- Tag: \`$TAG\`"
+            echo "- APK: \`$APK_NAME\` (+ .sha256)"
+            echo "- Release: $URL"
+          } >> "$GITHUB_STEP_SUMMARY"
