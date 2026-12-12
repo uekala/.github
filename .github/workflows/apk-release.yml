@@ -54,7 +54,7 @@ on:
         type: string
         default: ""
       notes-command:
-        description: "Befehl im Repo, der die Release-Notizen ausgibt; $VERSION und $TAG sind gesetzt"
+        description: "Befehl im Repo, der die Release-Notizen ausgibt; $VERSION und $TAG sind gesetzt. Leer: ein vorhandenes Release behält Titel und Text"
         type: string
         default: ""
       target:
@@ -159,12 +159,16 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           TARGET: ${{ inputs.target }}
+          NOTES_COMMAND: ${{ inputs.notes-command }}
         run: |
           set -euo pipefail
           if gh release view "$TAG" --json isDraft > /dev/null 2>&1; then
-            # Schon vorhanden (z. B. im Browser angelegt): Dateien ersetzen, Titel und Text setzen.
+            # Schon vorhanden (z. B. im Browser angelegt): Dateien ersetzen. Titel und Text nur
+            # setzen, wenn ein notes-command angegeben ist; sonst bleibt der Text von Hand.
             gh release upload "$TAG" .release-out/* --clobber
-            gh release edit "$TAG" --title "$TITLE $VERSION" --notes-file .release-notes.md
+            if [ -n "$NOTES_COMMAND" ]; then
+              gh release edit "$TAG" --title "$TITLE $VERSION" --notes-file .release-notes.md
+            fi
           else
             ARGS=(--draft --title "$TITLE $VERSION" --notes-file .release-notes.md)
             if [ -n "$TARGET" ]; then ARGS+=(--target "$TARGET"); fi
