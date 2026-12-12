@@ -44,7 +44,7 @@ Veröffentlicht eine bereits gebaute und signierte APK nach dem Schema. Der Aufr
 | `artifact` | ja | Artefakt mit der signierten APK |
 | `apk` | ja | Pfad der Haupt-APK im Artefakt |
 | `extra-files` | nein | weitere Dateien aus dem Artefakt, eine pro Zeile |
-| `notes-command` | nein | gibt die Release-Notizen aus; `$VERSION` und `$TAG` sind gesetzt |
+| `notes-command` | nein | gibt die Release-Notizen aus; `$VERSION` und `$TAG` sind gesetzt. Leer: ein schon vorhandenes Release (z. B. im Browser angelegt) behält Titel und Text |
 | `target` | nein | Commit für einen neuen Tag („Run workflow“ ohne Tag) |
 | `latest` | nein | als „Latest“ markieren (Standard `true`) |
 
