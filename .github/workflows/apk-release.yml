@@ -95,13 +95,16 @@ jobs:
         id: version
         run: |
           set -euo pipefail
-          if ! [[ "$TAG" =~ ^(mobile-)?v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+          # if ! [[ =~ ]] lässt BASH_REMATCH unter set -u leer, auch wenn das Muster passt.
+          if [[ "$TAG" =~ ^(mobile-)?v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            version="${BASH_REMATCH[2]}"
+          else
             echo "::error::Tag '$TAG' passt nicht zum Schema mobile-vX.Y.Z bzw. vX.Y.Z."
             exit 1
           fi
-          # Sofort sichern: der nächste Vergleich mit =~ überschreibt BASH_REMATCH.
-          version="${BASH_REMATCH[2]}"
-          if ! [[ "$APP" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+          if [[ "$APP" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+            :
+          else
             echo "::error::App-Name '$APP' muss klein geschrieben sein (a-z, 0-9, -)."
             exit 1
           fi
