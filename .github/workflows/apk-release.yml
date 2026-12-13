@@ -99,11 +99,13 @@ jobs:
             echo "::error::Tag '$TAG' passt nicht zum Schema mobile-vX.Y.Z bzw. vX.Y.Z."
             exit 1
           fi
+          # Sofort sichern: der nächste Vergleich mit =~ überschreibt BASH_REMATCH.
+          version="${BASH_REMATCH[2]}"
           if ! [[ "$APP" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
             echo "::error::App-Name '$APP' muss klein geschrieben sein (a-z, 0-9, -)."
             exit 1
           fi
-          echo "version=${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Repository auschecken (für die Release-Notizen)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
